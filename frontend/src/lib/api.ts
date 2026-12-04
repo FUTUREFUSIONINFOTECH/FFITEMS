@@ -1,10 +1,10 @@
-
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000'
 ).replace(/\/+$/, '');
 
 let memoryToken: string | null = null;
 
+// Authentication
 export function setAuthToken(token: string | null) {
   memoryToken = token;
 }
@@ -13,11 +13,11 @@ export function getAuthToken(): string | null {
   return memoryToken;
 }
 
-/**
- * Converts relative API paths into absolute backend URLs.
- * Absolute URLs are preserved.
- */
+// Backend URL helper
 export function getApiUrl(url: string): string {
+  if (!url) return '';
+
+  // Preserve absolute URLs
   if (/^https?:\/\//i.test(url)) {
     return url;
   }
@@ -27,6 +27,18 @@ export function getApiUrl(url: string): string {
   return `${API_BASE_URL}${path}`;
 }
 
+// Image URL helper
+export function getImageUrl(url?: string | null): string {
+  if (!url) return '';
+
+  if (/^(data:|blob:)/i.test(url)) {
+    return url;
+  }
+
+  return getApiUrl(url);
+}
+
+// Generic API request
 export async function apiFetch<T>(
   url: string,
   options: RequestInit = {}
@@ -57,15 +69,21 @@ export async function apiFetch<T>(
 
     if (contentType.includes('application/json')) {
       const errBody = (await res.json().catch(() => null)) as
-        | { error?: string }
+        | { error?: string; message?: string }
         | null;
 
-      if (errBody?.error) {
-        message = errBody.error;
+      if (errBody?.error || errBody?.message) {
+        message = errBody.error || errBody.message || message;
       }
+    } else {
+      message = `${message}: ${res.statusText}`;
     }
 
     throw new Error(message);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
   }
 
   if (contentType.includes('application/json')) {
@@ -75,6 +93,7 @@ export async function apiFetch<T>(
   return {} as T;
 }
 
+// Protected file download
 export async function downloadProtectedFile(
   fileId: string,
   originalName: string
@@ -92,7 +111,9 @@ export async function downloadProtectedFile(
   const res = await fetch(downloadUrl, { headers });
 
   if (!res.ok) {
-    throw new Error('Unable to download file');
+    throw new Error(
+      `Unable to download file (${res.status})`
+    );
   }
 
   const blob = await res.blob();
@@ -106,9 +127,13 @@ export async function downloadProtectedFile(
   a.click();
   a.remove();
 
-  URL.revokeObjectURL(blobUrl);
+  // Allow browser to start the download before revoking
+  window.setTimeout(() => {
+    URL.revokeObjectURL(blobUrl);
+  }, 1000);
 }
 
+// File reader
 export function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -121,12 +146,15 @@ export function readFileAsDataUrl(file: File): Promise<string> {
       }
     };
 
-    reader.onerror = () => reject(new Error('File read error'));
+    reader.onerror = () => reject(
+      new Error('File read error')
+    );
 
     reader.readAsDataURL(file);
   });
 }
 
+// Currency formatter
 export function formatCurrency(
   amount: number,
   symbol = '₹'
@@ -134,6 +162,7 @@ export function formatCurrency(
   return `${symbol}${Number(amount || 0).toLocaleString('en-IN')}`;
 }
 
+// Date formatter
 export function formatDateTime(iso?: string): string {
   if (!iso) return '—';
 
@@ -150,6 +179,7 @@ export function formatDateTime(iso?: string): string {
   });
 }
 
+// Duration formatter
 export function formatMinutes(minutes?: number): string {
   if (minutes === undefined || minutes === null) {
     return '—';
