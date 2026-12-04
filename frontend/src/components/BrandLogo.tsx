@@ -1,3 +1,4 @@
+
 'use client';
 
 interface BrandLogoProps {
@@ -11,10 +12,9 @@ export function BrandLogo({ className = 'w-52' }: BrandLogoProps) {
       aria-label="Future Fusion Info Tech"
     >
       <img
-        src="/assets/aistudio/FUSION_39.jpg_02752a44.jpeg"
-        alt="Future Fusion Info Tech — connecting ideas"
-        referrerPolicy="no-referrer"
-        className="w-full h-auto max-w-none -mt-[8.3%] block"
+        src="/FFITEMS/assets/aistudio/FUSION_39.jpg_02752a44.jpeg"
+        alt="Future Fusion Info Tech"
+        className="w-full h-full object-contain block"
       />
     </div>
   );
