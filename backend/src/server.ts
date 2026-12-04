@@ -344,11 +344,7 @@ async function startServer() {
       employeeLevel: hierarchy.employeeLevel,
       leadTrack: hierarchy.leadTrack,
       joiningDate,
-<<<<<<< HEAD
       profilePhotoUrl: profilePhotoUrl || '',
-=======
-      ...(profilePhotoUrl ? { profilePhotoUrl } : {}),
->>>>>>> ad138ab97357f898684b8b1ac46a303998ae5549
       status: 'Inactive',
       passwordHash: hashPassword(password),
       createdAt: now,
