@@ -8,11 +8,11 @@ interface BrandLogoProps {
 export function BrandLogo({ className = 'w-52' }: BrandLogoProps) {
   return (
     <div
-      className={`${className} aspect-[3.55/1] overflow-hidden bg-white select-none shrink-0`}
+      className={`${className} aspect-[3.55/1] overflow-hidden bg-white rounded-xl select-none shrink-0`}
       aria-label="Future Fusion Info Tech"
     >
       <img
-        src="/FFITEMS/assets/aistudio/FUSION_39.jpg_02752a44.jpeg"
+        src="/FFITEMS/assets/aistudio/future-fusion-logo.jpeg"
         alt="Future Fusion Info Tech"
         className="w-full h-full object-contain block"
       />
