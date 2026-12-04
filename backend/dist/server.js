@@ -123,7 +123,10 @@ async function startServer() {
             res.status(403).json({ error: 'Access denied to call voice notes.' });
             return;
         }
-        const safePath = resolveSafeAudioPath(req.params.filename);
+        const audioFileName = Array.isArray(req.params.filename)
+            ? req.params.filename[0] ?? ''
+            : req.params.filename;
+        const safePath = resolveSafeAudioPath(audioFileName);
         if (!safePath || !fs.existsSync(safePath)) {
             res.status(404).json({ error: 'Audio recording not found.' });
             return;
@@ -276,7 +279,7 @@ async function startServer() {
             employeeLevel: hierarchy.employeeLevel,
             leadTrack: hierarchy.leadTrack,
             joiningDate,
-            ...(profilePhotoUrl ? { profilePhotoUrl } : {}),
+            profilePhotoUrl: profilePhotoUrl || '',
             status: 'Inactive',
             passwordHash: hashPassword(password),
             createdAt: now,

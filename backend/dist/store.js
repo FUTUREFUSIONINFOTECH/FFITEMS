@@ -2,16 +2,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { connectMongoDB, Models } from './models/index.js';
+// --------------------------------------------------
+// DATA AND UPLOAD STORAGE DIRECTORIES
+// --------------------------------------------------
 export const DATA_DIR = path.resolve(process.cwd(), 'data');
-export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+// Local development:
+//   <project>/data/uploads
+//
+// Render production:
+//   Set UPLOAD_DIR=/var/data/uploads
+//
+export const UPLOADS_DIR = path.resolve(process.env.UPLOAD_DIR ||
+    path.join(DATA_DIR, 'uploads'));
 export const PHOTOS_DIR = path.join(UPLOADS_DIR, 'photos');
 export const FILES_DIR = path.join(UPLOADS_DIR, 'files');
 export const AUDIO_DIR = path.join(UPLOADS_DIR, 'audio');
 function ensureDirs() {
-    for (const dir of [DATA_DIR, UPLOADS_DIR, PHOTOS_DIR, FILES_DIR, AUDIO_DIR]) {
-        if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true });
-        }
+    for (const dir of [
+        DATA_DIR,
+        UPLOADS_DIR,
+        PHOTOS_DIR,
+        FILES_DIR,
+        AUDIO_DIR,
+    ]) {
+        fs.mkdirSync(dir, { recursive: true });
     }
 }
 function createInitialSettings() {

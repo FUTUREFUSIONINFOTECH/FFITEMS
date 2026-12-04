@@ -1,9 +1,12 @@
+
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AUDIO_DIR, FILES_DIR, PHOTOS_DIR } from './store.js';
 
-const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+// Upload limits
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 
 const ALLOWED_PHOTO_MIMES: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -13,221 +16,11 @@ const ALLOWED_PHOTO_MIMES: Record<string, string> = {
 };
 
 const ALLOWED_FILE_EXTENSIONS = new Set([
-  '.pdf',
-  '.doc',
-  '.docx',
-  '.xls',
-  '.xlsx',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-  '.zip',
-  '.txt',
-  '.csv',
-  '.ts',
-  '.tsx',
-  '.js',
-  '.jsx',
-  '.json',
-  '.css',
-  '.html',
-]);
-
-function ensureDirectory(directory: string): void {
-  fs.mkdirSync(directory, { recursive: true });
-}
-
-function isPathInsideDirectory(directory: string, targetPath: string): boolean {
-  const resolvedDirectory = path.resolve(directory);
-  const resolvedTarget = path.resolve(targetPath);
-  return resolvedTarget.startsWith(`${resolvedDirectory}${path.sep}`);
-}
-
-function matchesImageMagicBytes(buf: Buffer, ext: string): boolean {
-  if (buf.length < 12) return false;
-
-  if (ext === 'jpg') {
-    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-  }
-
-  if (ext === 'png') {
-    return (
-      buf[0] === 0x89 &&
-      buf[1] === 0x50 &&
-      buf[2] === 0x4e &&
-      buf[3] === 0x47 &&
-      buf[4] === 0x0d &&
-      buf[5] === 0x0a &&
-      buf[6] === 0x1a &&
-      buf[7] === 0x0a
-    );
-  }
-
-  if (ext === 'webp') {
-    return (
-      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      buf.subarray(8, 12).toString('ascii') === 'WEBP'
-    );
-  }
-
-  return false;
-}
-
-/**
- * Decode a base64 data URL.
- * Supports parameters in the media type, e.g.
- * data:audio/webm;codecs=opus;base64,...
- */
-function decodeBase64DataUrl(
-  dataUrl: string,
-  expectedPrefix: string,
-): { mimeType: string; buffer: Buffer } {
-  if (typeof dataUrl !== 'string') {
-    throw new Error('Invalid file payload.');
-  }
-
-  const match = dataUrl.match(/^data:([^,]*);base64,([A-Za-z0-9+/=\r\n]+)$/i);
-  if (!match) {
-    throw new Error('Malformed file payload. Please try recording or uploading again.');
-  }
-
-  const headerParts = match[1].split(';').map((part) => part.trim());
-  const mimeType = (headerParts[0] || '').toLowerCase();
-
-  if (!mimeType.startsWith(expectedPrefix)) {
-    throw new Error(`Invalid ${expectedPrefix.replace('/', ' ')} payload.`);
-  }
-
-  const base64 = match[2].replace(/\s/g, '');
-
-  // Reject malformed base64 instead of silently accepting a partial decode.
-  if (
-    base64.length === 0 ||
-    base64.length % 4 !== 0 ||
-    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)
-  ) {
-    throw new Error('Invalid base64 data. Please try again.');
-  }
-
-  return {
-    mimeType,
-    buffer: Buffer.from(base64, 'base64'),
-  };
-}
-
-export function saveProfilePhoto(dataUrl: string): { url: string; fileName: string } {
-  const decoded = decodeBase64DataUrl(dataUrl, 'image/');
-  const ext = ALLOWED_PHOTO_MIMES[decoded.mimeType];
-
-  if (!ext) {
-    throw new Error('Unsupported photo format. Allowed formats: JPG, PNG, WEBP.');
-  }
-
-  const buffer = decoded.buffer;
-
-  if (buffer.length === 0) {
-    throw new Error('Uploaded photo file is empty.');
-  }
-
-  if (buffer.length > MAX_PHOTO_BYTES) {
-    throw new Error('Profile photo must be 5 MB or smaller.');
-  }
-
-  if (!matchesImageMagicBytes(buffer, ext)) {
-    throw new Error('File contents do not match a valid JPG, PNG, or WEBP image.');
-  }
-
-  ensureDirectory(PHOTOS_DIR);
-
-  const fileName = `${crypto.randomUUID()}.${ext}`;
-  const targetPath = path.resolve(PHOTOS_DIR, fileName);
-
-  if (!isPathInsideDirectory(PHOTOS_DIR, targetPath)) {
-    throw new Error('Invalid photo storage path.');
-  }
-
-  fs.writeFileSync(targetPath, buffer);
-
-  return {
-    fileName,
-    url: `/api/photos/${fileName}`,
-  };
-}
-
-export function resolveSafePhotoPath(filename: string): string | null {
-  if (!/^[a-f0-9-]+\.(jpg|png|webp)$/i.test(filename)) {
-    return null;
-  }
-
-  const resolved = path.resolve(PHOTOS_DIR, filename);
-  return isPathInsideDirectory(PHOTOS_DIR, resolved) ? resolved : null;
-}
-
-export function saveUploadedFile(
-  dataUrl: string,
-  originalName: string,
-  maxMb: number,
-): { fileName: string; originalName: string; mimeType: string; sizeBytes: number } {
-  const decoded = decodeBase64DataUrl(dataUrl, '');
-  const buffer = decoded.buffer;
-  const mimeType = decoded.mimeType;
-  const maxBytes = Math.max(1, maxMb) * 1024 * 1024;
-
-  if (buffer.length === 0 || buffer.length > maxBytes) {
-    throw new Error(`File size must be between 1 byte and ${maxMb} MB.`);
-  }
-
-  const cleanOrig = path
-    .basename(originalName || 'upload.bin')
-    .replace(/[^a-zA-Z0-9._-]/g, '_');
-
-  const ext = path.extname(cleanOrig).toLowerCase() || '.bin';
-
-  if (!ALLOWED_FILE_EXTENSIONS.has(ext)) {
-    throw new Error(`Unsupported file extension (${ext}).`);
-  }
-
-  ensureDirectory(FILES_DIR);
-
-  const fileName = `${crypto.randomUUID()}${ext}`;
-  const targetPath = path.resolve(FILES_DIR, fileName);
-
-  if (!isPathInsideDirectory(FILES_DIR, targetPath)) {
-    throw new Error('Invalid file storage path.');
-  }
-
-  fs.writeFileSync(targetPath, buffer);
-
-  return {
-    fileName,
-    originalName: cleanOrig,
-    mimeType,
-    sizeBytes: buffer.length,
-  };
-}
-
-export function resolveSafeFilePath(fileName: string): string | null {
-  if (!/^[a-f0-9-]+\.[a-z0-9]+$/i.test(fileName)) {
-    return null;
-  }
-
-  const resolved = path.resolve(FILES_DIR, fileName);
-  return isPathInsideDirectory(FILES_DIR, resolved) ? resolved : null;
-}
-
-const MAX_AUDIO_BYTES = 20 * 1024 * 1024; // 20 MB
-
-const ALLOWED_AUDIO_MIMES = new Set([
-  'audio/webm',
-  'audio/wav',
-  'audio/x-wav',
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/mp4',
-  'audio/m4a',
-  'audio/ogg',
-  'audio/aac',
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx',
+  '.png', '.jpg', '.jpeg', '.webp',
+  '.zip', '.txt', '.csv',
+  '.ts', '.tsx', '.js', '.jsx',
+  '.json', '.css', '.html',
 ]);
 
 const AUDIO_MIME_TO_EXTENSION: Record<string, string> = {
@@ -242,15 +35,321 @@ const AUDIO_MIME_TO_EXTENSION: Record<string, string> = {
   'audio/aac': '.aac',
 };
 
-const ALLOWED_AUDIO_EXTENSIONS = new Set([
-  '.webm',
-  '.wav',
-  '.mp3',
-  '.mp4',
-  '.m4a',
-  '.ogg',
-  '.aac',
-]);
+const ALLOWED_AUDIO_MIMES = new Set(
+  Object.keys(AUDIO_MIME_TO_EXTENSION),
+);
+
+const ALLOWED_AUDIO_EXTENSIONS = new Set(
+  Object.values(AUDIO_MIME_TO_EXTENSION),
+);
+
+// --------------------------------------------------
+// DIRECTORY AND PATH HELPERS
+// --------------------------------------------------
+
+function ensureDirectory(directory: string): void {
+  fs.mkdirSync(path.resolve(directory), {
+    recursive: true,
+  });
+}
+
+function isPathInsideDirectory(
+  directory: string,
+  targetPath: string,
+): boolean {
+  const resolvedDirectory = path.resolve(directory);
+  const resolvedTarget = path.resolve(targetPath);
+
+  const relative = path.relative(
+    resolvedDirectory,
+    resolvedTarget,
+  );
+
+  return (
+    relative !== '' &&
+    !relative.startsWith('..') &&
+    !path.isAbsolute(relative)
+  );
+}
+
+function writeFileSafely(
+  directory: string,
+  fileName: string,
+  buffer: Buffer,
+): string {
+  ensureDirectory(directory);
+
+  const targetPath = path.resolve(directory, fileName);
+
+  if (!isPathInsideDirectory(directory, targetPath)) {
+    throw new Error('Invalid file storage path.');
+  }
+
+  // wx prevents accidentally overwriting an existing file.
+  fs.writeFileSync(targetPath, buffer, {
+    flag: 'wx',
+    mode: 0o644,
+  });
+
+  return targetPath;
+}
+
+// --------------------------------------------------
+// BASE64 DATA URL VALIDATION
+// --------------------------------------------------
+
+function decodeBase64DataUrl(
+  dataUrl: string,
+  expectedPrefix: string,
+  maxBytes: number,
+): { mimeType: string; buffer: Buffer } {
+  if (typeof dataUrl !== 'string' || !dataUrl.trim()) {
+    throw new Error('Invalid file payload.');
+  }
+
+  const match = dataUrl.match(
+    /^data:([^,]*);base64,([A-Za-z0-9+/=\r\n]+)$/i,
+  );
+
+  if (!match) {
+    throw new Error(
+      'Malformed file payload. Please upload the file again.',
+    );
+  }
+
+  const headerParts = match[1]
+    .split(';')
+    .map((part) => part.trim());
+
+  const mimeType = (headerParts[0] || '').toLowerCase();
+
+  if (
+    expectedPrefix &&
+    !mimeType.startsWith(expectedPrefix)
+  ) {
+    throw new Error(
+      `Invalid ${expectedPrefix.replace('/', ' ')} payload.`,
+    );
+  }
+
+  const base64 = match[2].replace(/\s/g, '');
+
+  if (
+    !base64 ||
+    base64.length % 4 !== 0 ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)
+  ) {
+    throw new Error('Invalid base64 data.');
+  }
+
+  // Check approximate decoded size before allocating the Buffer.
+  const estimatedBytes = Math.floor(
+    (base64.length * 3) / 4,
+  );
+
+  if (estimatedBytes > maxBytes + 2) {
+    throw new Error(
+      `File size must not exceed ${Math.round(maxBytes / 1024 / 1024)} MB.`,
+    );
+  }
+
+  const buffer = Buffer.from(base64, 'base64');
+
+  if (buffer.length === 0 || buffer.length > maxBytes) {
+    throw new Error('Invalid file size.');
+  }
+
+  return {
+    mimeType,
+    buffer,
+  };
+}
+
+// --------------------------------------------------
+// IMAGE CONTENT VALIDATION
+// --------------------------------------------------
+
+function matchesImageMagicBytes(
+  buffer: Buffer,
+  ext: string,
+): boolean {
+  if (ext === 'jpg') {
+    return (
+      buffer.length >= 3 &&
+      buffer[0] === 0xff &&
+      buffer[1] === 0xd8 &&
+      buffer[2] === 0xff
+    );
+  }
+
+  if (ext === 'png') {
+    return (
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a
+    );
+  }
+
+  if (ext === 'webp') {
+    return (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+
+  return false;
+}
+
+// --------------------------------------------------
+// PROFILE PHOTO UPLOAD
+// --------------------------------------------------
+
+export function saveProfilePhoto(
+  dataUrl: string,
+): { url: string; fileName: string } {
+  const decoded = decodeBase64DataUrl(
+    dataUrl,
+    'image/',
+    MAX_PHOTO_BYTES,
+  );
+
+  const ext = ALLOWED_PHOTO_MIMES[decoded.mimeType];
+
+  if (!ext) {
+    throw new Error(
+      'Unsupported photo format. Allowed formats: JPG, PNG, WEBP.',
+    );
+  }
+
+  if (!matchesImageMagicBytes(decoded.buffer, ext)) {
+    throw new Error(
+      'File contents do not match a valid JPG, PNG, or WEBP image.',
+    );
+  }
+
+  const fileName = `${crypto.randomUUID()}.${ext}`;
+
+  writeFileSafely(
+    PHOTOS_DIR,
+    fileName,
+    decoded.buffer,
+  );
+
+  return {
+    fileName,
+    // Keep relative API URL in the database.
+    // Frontend must resolve it against the backend API URL.
+    url: `/api/photos/${fileName}`,
+  };
+}
+
+// --------------------------------------------------
+// SAFE PROFILE PHOTO PATH
+// --------------------------------------------------
+
+export function resolveSafePhotoPath(
+  filename: string,
+): string | null {
+  if (
+    typeof filename !== 'string' ||
+    !/^[a-f0-9-]{36}\.(jpg|png|webp)$/i.test(filename)
+  ) {
+    return null;
+  }
+
+  const resolved = path.resolve(PHOTOS_DIR, filename);
+
+  return isPathInsideDirectory(PHOTOS_DIR, resolved)
+    ? resolved
+    : null;
+}
+
+// --------------------------------------------------
+// GENERAL FILE UPLOAD
+// --------------------------------------------------
+
+export function saveUploadedFile(
+  dataUrl: string,
+  originalName: string,
+  maxMb: number,
+): {
+  fileName: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+} {
+  const safeMaxMb =
+    Number.isFinite(maxMb) && maxMb > 0
+      ? maxMb
+      : 10;
+
+  const maxBytes = safeMaxMb * 1024 * 1024;
+
+  const decoded = decodeBase64DataUrl(
+    dataUrl,
+    '',
+    maxBytes,
+  );
+
+  const cleanOriginalName = path
+    .basename(originalName || 'upload.bin')
+    .replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  const ext = path.extname(cleanOriginalName).toLowerCase();
+
+  if (!ext || !ALLOWED_FILE_EXTENSIONS.has(ext)) {
+    throw new Error(
+      `Unsupported file extension (${ext || 'none'}).`,
+    );
+  }
+
+  const fileName = `${crypto.randomUUID()}${ext}`;
+
+  writeFileSafely(
+    FILES_DIR,
+    fileName,
+    decoded.buffer,
+  );
+
+  return {
+    fileName,
+    originalName: cleanOriginalName,
+    mimeType: decoded.mimeType,
+    sizeBytes: decoded.buffer.length,
+  };
+}
+
+// --------------------------------------------------
+// SAFE GENERAL FILE PATH
+// --------------------------------------------------
+
+export function resolveSafeFilePath(
+  fileName: string,
+): string | null {
+  if (
+    typeof fileName !== 'string' ||
+    !/^[a-f0-9-]{36}\.[a-z0-9]+$/i.test(fileName)
+  ) {
+    return null;
+  }
+
+  const resolved = path.resolve(FILES_DIR, fileName);
+
+  return isPathInsideDirectory(FILES_DIR, resolved)
+    ? resolved
+    : null;
+}
+
+// --------------------------------------------------
+// VOICE NOTE UPLOAD
+// --------------------------------------------------
 
 export function saveVoiceNote(
   dataUrl: string,
@@ -262,16 +361,13 @@ export function saveVoiceNote(
   sizeBytes: number;
   url: string;
 } {
-  if (typeof dataUrl !== 'string') {
-    throw new Error('Audio payload must be a base64 data URL.');
-  }
+  const decoded = decodeBase64DataUrl(
+    dataUrl,
+    'audio/',
+    MAX_AUDIO_BYTES,
+  );
 
-  // This accepts both:
-  // data:audio/webm;base64,...
-  // data:audio/webm;codecs=opus;base64,...
-  const decoded = decodeBase64DataUrl(dataUrl, 'audio/');
   const mimeType = decoded.mimeType;
-  const buffer = decoded.buffer;
 
   if (!ALLOWED_AUDIO_MIMES.has(mimeType)) {
     throw new Error(
@@ -279,52 +375,50 @@ export function saveVoiceNote(
     );
   }
 
-  if (buffer.length === 0 || buffer.length > MAX_AUDIO_BYTES) {
-    throw new Error('Voice note must be between 1 byte and 20 MB.');
+  const ext = AUDIO_MIME_TO_EXTENSION[mimeType];
+
+  if (!ext || !ALLOWED_AUDIO_EXTENSIONS.has(ext)) {
+    throw new Error('Unsupported voice note format.');
   }
 
   const cleanOriginalName = path
-    .basename(originalName || 'voice-note.webm')
+    .basename(originalName || `voice-note${ext}`)
     .replace(/[^a-zA-Z0-9._-]/g, '_');
 
-  const requestedExt = path.extname(cleanOriginalName).toLowerCase();
-  const mimeExt = AUDIO_MIME_TO_EXTENSION[mimeType];
-
-  // Use the MIME-derived extension if the supplied filename extension
-  // is missing or unsupported. Otherwise preserve the supplied extension.
-  const ext = requestedExt && ALLOWED_AUDIO_EXTENSIONS.has(requestedExt)
-    ? requestedExt
-    : mimeExt;
-
-  if (!ext || !ALLOWED_AUDIO_EXTENSIONS.has(ext)) {
-    throw new Error('Unsupported voice note file extension.');
-  }
-
-  ensureDirectory(AUDIO_DIR);
-
   const fileName = `${crypto.randomUUID()}${ext}`;
-  const targetPath = path.resolve(AUDIO_DIR, fileName);
 
-  if (!isPathInsideDirectory(AUDIO_DIR, targetPath)) {
-    throw new Error('Invalid audio storage path.');
-  }
-
-  fs.writeFileSync(targetPath, buffer);
+  writeFileSafely(
+    AUDIO_DIR,
+    fileName,
+    decoded.buffer,
+  );
 
   return {
     fileName,
     originalName: cleanOriginalName,
     mimeType,
-    sizeBytes: buffer.length,
+    sizeBytes: decoded.buffer.length,
     url: `/api/audio/${fileName}`,
   };
 }
 
-export function resolveSafeAudioPath(filename: string): string | null {
-  if (!/^[a-f0-9-]+\.(webm|wav|mp3|mp4|m4a|ogg|aac)$/i.test(filename)) {
+// --------------------------------------------------
+// SAFE AUDIO PATH
+// --------------------------------------------------
+
+export function resolveSafeAudioPath(
+  filename: string,
+): string | null {
+  if (
+    typeof filename !== 'string' ||
+    !/^[a-f0-9-]{36}\.(webm|wav|mp3|mp4|m4a|ogg|aac)$/i.test(filename)
+  ) {
     return null;
   }
 
   const resolved = path.resolve(AUDIO_DIR, filename);
-  return isPathInsideDirectory(AUDIO_DIR, resolved) ? resolved : null;
+
+  return isPathInsideDirectory(AUDIO_DIR, resolved)
+    ? resolved
+    : null;
 }
