@@ -1,0 +1,93 @@
+let memoryToken: string | null = null;
+
+export function setAuthToken(token: string | null) {
+  memoryToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return memoryToken;
+}
+
+export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (memoryToken) {
+    headers.set('Authorization', `Bearer ${memoryToken}`);
+  }
+
+  const res = await fetch(url, { ...options, headers });
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    if (contentType.includes('application/json')) {
+      const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (errBody?.error) message = errBody.error;
+    }
+    throw new Error(message);
+  }
+  if (contentType.includes('application/json')) {
+    return (await res.json()) as T;
+  }
+  return {} as T;
+}
+
+export async function downloadProtectedFile(fileId: string, originalName: string) {
+  const headers = new Headers();
+  if (memoryToken) {
+    headers.set('Authorization', `Bearer ${memoryToken}`);
+  }
+  const res = await fetch(`/api/files/${encodeURIComponent(fileId)}/download`, { headers });
+  if (!res.ok) {
+    throw new Error('Unable to download file');
+  }
+  const blob = await res.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = originalName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(blobUrl);
+}
+
+export function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to read file'));
+      }
+    };
+    reader.onerror = () => reject(new Error('File read error'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function formatCurrency(amount: number, symbol = '₹'): string {
+  return `${symbol}${Number(amount || 0).toLocaleString('en-IN')}`;
+}
+
+export function formatDateTime(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatMinutes(minutes?: number): string {
+  if (minutes === undefined || minutes === null) return '—';
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  return `${hrs}h ${String(mins).padStart(2, '0')}m`;
+}
